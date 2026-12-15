@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>NKgram — Telegram с Material 3 и стеклом</title>
+    <meta name="description" content="NKgram — модификация Telegram: Material 3, стеклянные панели, Quick Peek и обновления по воздуху (OTA).">
+    <meta name="theme-color" content="#0b0713">
+    <link rel="icon" href="./logo.png" type="image/png">
+    <link rel="apple-touch-icon" href="./logo.png">
+    <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<!-- дерганая «пленочная» зернистость, эффект stop-motion -->
+<div class="grain" aria-hidden="true"></div>
+<div class="glow glow--violet" aria-hidden="true"></div>
+<div class="glow glow--blue" aria-hidden="true"></div>
+
+<header class="hero">
+    <div class="hero__logo-wrap">
+        <img class="hero__logo" src="./logo.png" alt="Логотип NKgram" width="132" height="132">
+    </div>
+
+    <h1 class="hero__title" data-text="NKgram">NKgram</h1>
+    <p class="hero__subtitle">
+        Telegram с Material&nbsp;3, стеклом и живыми анимациями.
+        Ставится поверх обычного Telegram отдельным приложением.
+    </p>
+
+    <div class="hero__actions">
+        <a class="btn btn--primary" id="download-btn" href="#" aria-disabled="true" rel="noopener">
+            <span class="btn__icon" aria-hidden="true">↓</span>
+            <span class="btn__text">
+                <span class="btn__label">Скачать APK</span>
+                <span class="btn__meta" id="download-meta">проверяем сервер…</span>
+            </span>
+        </a>
+        <div class="pill" id="release-pill" title="Последняя версия">
+            <span class="pill__dot" aria-hidden="true"></span>
+            <span id="release-pill-text">v—</span>
+        </div>
+    </div>
+</header>
+
+<main class="layout">
+    <section class="card card--changelog" aria-labelledby="changelog-title">
+        <header class="card__head">
+            <h2 class="card__title" id="changelog-title">Changelog</h2>
+            <span class="card__tag" id="changelog-version">—</span>
+        </header>
+        <ul class="changelog" id="changelog">
+            <li class="changelog__item changelog__item--skeleton">Загружаем список изменений…</li>
+        </ul>
+        <p class="card__note" id="changelog-note" hidden></p>
+    </section>
+
+    <aside class="card card--info" aria-labelledby="info-title">
+        <header class="card__head">
+            <h2 class="card__title" id="info-title">Релиз</h2>
+        </header>
+        <dl class="facts" id="facts">
+            <div class="facts__row">
+                <dt>Версия</dt>
+                <dd id="fact-version">—</dd>
+            </div>
+            <div class="facts__row">
+                <dt>Код</dt>
+                <dd id="fact-code">—</dd>
+            </div>
+            <div class="facts__row">
+                <dt>Размер</dt>
+                <dd id="fact-size">—</dd>
+            </div>
+            <div class="facts__row">
+                <dt>Опубликован</dt>
+                <dd id="fact-date">—</dd>
+            </div>
+            <div class="facts__row facts__row--mono">
+                <dt>MD5</dt>
+                <dd id="fact-md5" title="—">—</dd>
+            </div>
+        </dl>
+        <p class="card__note card__note--status" id="server-status">Соединение с сервером обновлений…</p>
+    </aside>
+
+    <section class="card card--features" aria-labelledby="features-title">
+        <header class="card__head">
+            <h2 class="card__title" id="features-title">Что внутри</h2>
+        </header>
+        <ul class="features">
+            <li class="features__item">
+                <span class="features__icon" aria-hidden="true">◈</span>
+                <span><b>Material 3</b> — тональные поверхности, динамические цвета, контраст.</span>
+            </li>
+            <li class="features__item">
+                <span class="features__icon" aria-hidden="true">▣</span>
+                <span><b>Стекло</b> — размытые панели, живые пузыри сообщений, пилюля ввода.</span>
+            </li>
+            <li class="features__item">
+                <span class="features__icon" aria-hidden="true">◐</span>
+                <span><b>Quick Peek</b> — долгое нажатие открывает чат карточкой, не отмечая прочитанным.</span>
+            </li>
+            <li class="features__item">
+                <span class="features__icon" aria-hidden="true">↻</span>
+                <span><b>OTA</b> — обновления волнами с подписью манифеста и проверкой сертификата APK.</span>
+            </li>
+        </ul>
+    </section>
+</main>
+
+<footer class="footer">
+    <span>NKgram · сборка для себя, без рекламы и аналитики</span>
+    <span class="footer__sep" aria-hidden="true">/</span>
+    <a href="https://bynkzq.ru/ota/api/v1/manifest" id="raw-manifest" rel="noopener">манифест</a>
+</footer>
+
+<script src="./script.js" defer></script>
+</body>
+</html>
