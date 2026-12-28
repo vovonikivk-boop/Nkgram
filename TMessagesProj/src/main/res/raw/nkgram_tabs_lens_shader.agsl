@@ -1,0 +1,85 @@
+// NKgram: moving liquid-glass lens for the bottom tabs pill.
+//
+// This is the glass "capsule" that follows the pressed tab selector. Everything
+// under it - the pill glass, tab labels, icons, avatars, counters - is sampled
+// through a convex lens: pulled towards the centre, magnified, slightly blurred
+// and split into R/B channels for the thin colour fringe of real glass.
+// Outside the glass shape the pixels are returned untouched.
+//
+// NKgram: по умолчанию форма — стадион (пилюля), но меню задаёт свой радиус
+// через lensRadius, и тогда линза повторяет прямоугольник со скруглениями,
+// а не выглядит кругом внутри него.
+
+uniform shader img;
+
+uniform float2 lensCenter;  // center of the glass shape in view pixels
+uniform float2 lensHalf;    // half width and half height of the shape
+uniform float lensRadius;   // corner radius of the shape, in pixels
+uniform float lensAmount;   // how strongly the content is compressed towards the centre
+uniform float lensChroma;   // R/B dispersion, in pixels
+uniform float lensBlur;     // blur under the glass, in pixels
+uniform float glassAlpha;   // white tint of the glass, 0..1
+uniform float rimAlpha;     // brightness of the glass rim, 0..1
+
+float sdfRoundBox(float2 p, float2 halfSize, float radius) {
+    // 0 — значит "не задавали": остаёмся стадионом, как было у пилюли.
+    float r = radius > 0.5 ? radius : min(halfSize.x, halfSize.y);
+    float2 q = abs(p) - halfSize + r;
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float4 srcOver(float4 src, float4 dst) {
+    float3 rgb = src.rgb + dst.rgb * (1.0 - src.a);
+    float a = src.a + (1.0 - src.a) * dst.a;
+    return float4(rgb, a);
+}
+
+half4 main(in float2 fragCoord) {
+    float2 p = fragCoord - lensCenter;
+    float sd = sdfRoundBox(p, lensHalf, lensRadius);
+
+    // outside the glass capsule: leave the screen as it is
+    if (sd >= 0.0) {
+        return img.eval(fragCoord);
+    }
+
+    float r = max(min(lensHalf.x, lensHalf.y), 1.0);
+    // 0 at the center, 1 at the very edge
+    float t = clamp(1.0 + sd / r, 0.0, 1.0);
+    float2 dir = p / max(length(p), 0.001);
+
+    // convex lens: sample closer to the center, stronger towards the rim
+    float amp = lensAmount * (0.45 + 0.55 * t * t);
+    float2 uv = lensCenter + p * (1.0 - amp);
+
+    float4 c = float4(img.eval(uv));
+
+    // frosted blur under the glass
+    if (lensBlur > 0.05) {
+        float2 o = dir * (lensBlur * (0.4 + 0.6 * t));
+        float4 b1 = float4(img.eval(uv + o));
+        float4 b2 = float4(img.eval(uv - o));
+        float4 b3 = float4(img.eval(uv + float2(-o.y, o.x)));
+        float4 b4 = float4(img.eval(uv - float2(-o.y, o.x)));
+        c = (c * 2.0 + b1 + b2 + b3 + b4) / 6.0;
+    }
+
+    // dispersion: R and B sampled a little apart along the lens direction
+    if (lensChroma > 0.05) {
+        float2 ca = dir * (lensChroma * (0.35 + 0.65 * t));
+        c.r = float(img.eval(uv + ca).r);
+        c.b = float(img.eval(uv - ca).b);
+    }
+
+    // the glass itself: a little denser towards the rim
+    float fill = glassAlpha * (0.55 + 0.45 * (1.0 - t));
+    c = srcOver(float4(fill, fill, fill, fill), c);
+
+    // bright rim all around + stronger highlight on the upper arc
+    float rim = smoothstep(0.80, 0.97, t) * (1.0 - smoothstep(0.985, 1.0, t));
+    float top = clamp(-p.y / max(lensHalf.y, 1.0), 0.0, 1.0);
+    float rimA = rimAlpha * rim * (0.65 + 0.5 * top);
+    c = srcOver(float4(rimA, rimA, rimA, rimA), c);
+
+    return half4(half3(c.rgb), half(c.a));
+}

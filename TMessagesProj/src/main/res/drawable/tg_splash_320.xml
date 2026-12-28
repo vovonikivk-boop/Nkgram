@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NKgram: иконка системного сплэша (Android 12+) — новый логотип -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/nkgram_logo"
+    android:gravity="center" />

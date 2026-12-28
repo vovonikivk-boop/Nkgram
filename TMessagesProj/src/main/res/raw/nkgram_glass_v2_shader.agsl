@@ -1,0 +1,164 @@
+// NKgram: движок стекла V2 — «толстое» стекло.
+//
+// Чем отличается от прежних движков:
+//  * штатный liquid_glass_shader гнёт всю поверхность: центр тоже «плывёт»,
+//    нормаль геометрическая, отражений нет вовсе;
+//  * nkgram_tabs_lens_shader (V1) делает слабую выпуклую линзу по всему объёму
+//    (amount ≈ 0.16) и рисует блик отдельной кистью — на больших меню это
+//    читается как «рыбий глаз» и как ровная заливка, а не как стекло.
+//
+// V2 держит центр идеально ровным (текст и иконки под стеклом не плывут),
+// а всю работу отдаёт кромке. Отражение сделано трёхслойным, как в iOS 26:
+//  1) зеркальный слой — фон, взятый ЗА кромкой (френель);
+//  2) сдержанный блик — чуть более светлая полоса вдоль стороны света (без «заливки»);
+//  3) тонкий спекуляр — яркая полированная линия по самой кромке и её след глубже.
+// Плюс фаска конечной толщины (нормаль по SDF — честное преломление),
+// дисперсия R/B по нормали кромки и потемнение нижней толщи.
+//
+// Все величины — в пикселях узла (RenderNode). Java переводит dp в px и делит
+// на downsample, поэтому шейдер не зависит от плотности экрана.
+
+uniform shader img;
+
+uniform float2 center;          // центр формы в пикселях узла
+uniform float2 halfSize;        // половина размера формы
+uniform float4 radius;          // правый-низ, правый-верх, левый-низ, левый-верх (как в штатном шейдере)
+uniform float thickness;        // толщина фаски по кромке
+uniform float refractIndex;     // показатель преломления стекла
+uniform float refractIntensity; // общая сила линзы
+uniform float4 tint;            // тонировка стекла, premultiplied
+uniform float2 lightDir;        // направление света в плоскости экрана, нормировано
+uniform float dispersion;       // расхождение R/B, px
+uniform float reflection;       // сила отражения (зеркало + широкий блик), 0..1
+uniform float specular;         // сила полированной линии по кромке, 0..1
+uniform float reflectWidth;     // ширина полосы отражения, 0..1
+uniform float shine;            // резкость линии по кромке (4..48)
+uniform float absorption;       // затемнение нижней толщи, 0..1
+uniform float nodeMargin;       // сколько пикселей узла есть за границей формы
+uniform float facetCount;       // число граней на фаске
+uniform float facetStrength;    // сила отклонения граней, 0..1
+
+float sdRoundRect(float2 p, float4 r) {
+    r.xy = (p.x > 0.0) ? r.xy : r.zw;
+    r.x = (p.y > 0.0) ? r.x : r.y;
+    float2 q = abs(p) - halfSize + r.x;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r.x;
+}
+
+float4 srcOver(float4 src, float4 dst) {
+    float3 rgb = src.rgb + dst.rgb * (1.0 - src.a);
+    float a = src.a + (1.0 - src.a) * dst.a;
+    return float4(rgb, a);
+}
+
+half4 main(in float2 fragCoord) {
+    float2 p = fragCoord - center;
+    float sd = sdRoundRect(p, radius);
+
+    // глубина внутри формы: 0 на кромке (и снаружи), thickness на внутренней границе фаски
+    float dist = -min(sd, 0.0);
+
+    // нормаль формы: наружу, по градиенту SDF
+    float2 g = float2(
+            sdRoundRect(p + float2(1.0, 0.0), radius) - sdRoundRect(p - float2(1.0, 0.0), radius),
+            sdRoundRect(p + float2(0.0, 1.0), radius) - sdRoundRect(p - float2(0.0, 1.0), radius));
+    float gLen = length(g);
+    float2 outward = gLen > 1e-5 ? g / gLen : float2(0.0, 0.0);
+
+    // фаска: 0 — плоский центр, 1 — вертикальная кромка. Кромка разбита на грани:
+    // у каждой грани своя крутизна нормали, поэтому фон не просто тянется, а ломается
+    // по линиям граней — как у гранёного стекла.
+    float t = clamp(1.0 - dist / max(thickness, 0.75), 0.0, 1.0);
+    float facets = max(facetCount, 1.0);
+    float slot = floor(t * facets);
+    // мягко примешиваем центр грани к плавной фаске: грани читаются, но без ступенек
+    float slotT = clamp(mix(t, (slot + 0.5) / facets, 0.22), 0.02, 1.0);
+    float nz = sqrt(max(1.0 - slotT * slotT, 0.0));
+    float3 n = normalize(float3(outward * slotT, nz) + float3(0.0, 0.0, 1e-4));
+
+    // у каждой грани свой наклон в тангенциальном направлении (слабый, без «шума»)
+    float perimeter = atan(p.y, p.x);
+    float jitter = fract(sin((slot + 1.0) * 12.9898 + perimeter * (facets * 1.7 + 1.0)) * 43758.5453) - 0.5;
+    float2 tangent = float2(-outward.y, outward.x);
+    float2 facetDir = normalize(outward + tangent * (jitter * facetStrength * 0.9 * slotT));
+
+    float3 ray = refract(float3(0.0, 0.0, -1.0), n, 1.0 / max(refractIndex, 1.0));
+    float bendMag = clamp(length(ray.xy) / max(-ray.z, 0.2), 0.0, 1.25);
+    float maxBend = max(nodeMargin - 2.0, 0.0);
+    float outside = clamp((maxBend - 1.0) / 6.0, 0.0, 1.0);
+    float2 bendDir = facetDir * (outside * 2.0 - 1.0);
+    // грань сильнее отклоняет фон, чем гладкая фаска
+    float facetBoost = 1.0 + slotT * 0.72;
+    float2 bend = bendDir * min(bendMag * thickness * max(refractIntensity, 0.0) * facetBoost,
+            mix(thickness * 0.55, maxBend, outside));
+
+    // за пределы узла не выходим: иначе img.eval залипает на границе и мажет кромку
+    float2 limit = halfSize + max(nodeMargin - 1.5, 0.0);
+    float2 uv = clamp(fragCoord + bend, center - limit, center + limit);
+
+    float4 c = float4(img.eval(uv));
+    float cover = c.a;
+
+    // отражение окружения: френель растёт к кромке. Сэмпл берём вдоль грани,
+    // поэтому кромка отражает фон даже там, где у узла нет запаса за формой.
+    float fresnel = pow(1.0 - nz, 2.0);
+    float reflected = clamp(reflection * fresnel * 1.45, 0.0, 0.68);
+    if (reflected > 0.004) {
+        float2 reflUV = fragCoord + facetDir * min(thickness * 1.25 + 1.0, maxBend + thickness * 0.9);
+        reflUV = clamp(reflUV, center - limit, center + limit);
+        float4 r = float4(img.eval(reflUV));
+        float3 mirror = mix(r.rgb, r.a * float3(1.0), 0.38);
+        c.rgb = mix(c.rgb, mirror, reflected);
+    }
+
+    // дисперсия: R и B расходятся вдоль нормали кромки
+    if (dispersion > 0.05) {
+        float2 ca = outward * (dispersion * (0.25 + 0.75 * t));
+        c.r = float(img.eval(clamp(uv + ca, center - limit, center + limit)).r);
+        c.b = float(img.eval(clamp(uv - ca, center - limit, center + limit)).b);
+    }
+
+    /*
+     * Свет и блики. На iOS верх стекла освещён широко и мягко, а по самой кромке
+     * бежит тонкая полированная линия со стороны света — здесь это три множителя.
+     */
+    float3 light3 = normalize(float3(lightDir, 0.55));
+    float ndl = clamp(dot(n, light3), 0.0, 1.0);
+    float topness = clamp(-outward.y, 0.0, 1.0);
+    float w = clamp(reflectWidth, 0.0, 1.0);
+
+    /*
+     * 1. Блик: узкая полоса у самой кромки со стороны света. Раньше он был широким и
+     * ярким — на больших меню это читалось как белая заливка поверх содержимого.
+     * Теперь по умолчанию он тихий и гаснет в нескольких пикселях от кромки, но ползунки
+     * «Сила отражения» и «Ширина отражения» возвращают полосу обратно, если она нужна.
+     */
+    float band = smoothstep(mix(0.985, 0.60, w), 1.0, t);
+    float sheen = reflection * band * (0.10 + 0.30 * ndl) * (0.30 + 0.70 * topness);
+    c.rgb += cover * sheen * float3(0.98, 0.99, 1.0);
+
+    // 2. Полированная линия по кромке и её мягкий след чуть глубже.
+    float line = pow(t, mix(shine, shine * 0.5, w));
+    float halo = pow(t, shine * 0.20) * 0.10;
+    float gloss = specular * (line + halo) * (0.10 + 0.90 * pow(ndl, 1.0 + shine * 0.06));
+    c.rgb += cover * gloss * float3(1.0, 0.995, 0.965);
+
+    // 3. Объём: нижняя кромка темнее — свет проходит сквозь толщу стекла
+    float bottomness = clamp(outward.y, 0.0, 1.0);
+    c.rgb *= 1.0 - clamp(absorption, 0.0, 1.0) * t * bottomness;
+
+    // 4. Швы между гранями: едва заметная линия, без «шума» и полос.
+    float edgePhase = abs(fract(t * facets + 0.5) - 0.5);
+    float facetEdge = (1.0 - smoothstep(0.0, 0.10, edgePhase)) * smoothstep(0.0, 0.02, t);
+    c.rgb += cover * facetEdge * (0.010 + 0.015 * t) * specular * float3(1.0, 0.99, 0.96);
+    c.rgb *= 1.0 - cover * facetEdge * 0.015 * absorption;
+
+    // 5. Полированная кромка: яркая френелевская линия у самого края — край
+    // должен «отражать», а не растворяться.
+    float rim = smoothstep(0.72, 0.98, t);
+    c.rgb += cover * rim * specular * (0.45 + 0.35 * ndl) * float3(1.0, 0.995, 0.965);
+
+    // тонировка стекла — поверх уже преломлённого фона
+    float4 outColor = srcOver(tint, c);
+    return half4(half3(outColor.rgb), half(outColor.a));
+}

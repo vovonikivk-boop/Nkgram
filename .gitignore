@@ -1,0 +1,31 @@
+.idea/
+.gradle/
+build/
+obj/
+*.iml
+local.properties
+TMessagesProj/.cxx/
+TMessagesProj/jniLibs/
+TMessagesProj/jniRes/
+**/.DS_Store
+TMessagesProj/afat/
+TMessagesProj_App/afat/
+TMessagesProj_AppHockeyApp/afat/
+TMessagesProj_AppStandalone/afat/
+TMessagesProj_AppHuawei/afat/
+TMessagesProj/jni/ffmpeg/build_android
+
+# NKgram release signing (never commit)
+keystore.properties
+TMessagesProj/config/*.jks
+
+# NKgram local temp / not for publication
+_nk_*
+_NK_*
+dist/
+NKstore/
+*.log
+__pycache__/
+*.pyc
+SERVERSCRIPTS/_selftest_out*.txt
+
